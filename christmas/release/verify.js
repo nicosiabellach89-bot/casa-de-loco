@@ -34,6 +34,8 @@ async function main(){
  const a=(await ok('/api/login',{role:'andrea',code})).token;
  const r=(await ok('/api/login',{role:'regie',pin})).token;
  const act=(t,body)=>ok('/api/action',body,t),state=t=>ok('/api/state',null,t);
+ const runId=(await state(m)).runId;
+ const expectedArchive=[0,3,5].map(i=>({chapter:i+1,code:chapters[i].answer}));
  const ac=new AbortController();let reader;
  try{
   const stream=await fetch(base+'/api/stream?token='+r,{signal:ac.signal});assert.equal(stream.status,200);
@@ -49,15 +51,27 @@ async function main(){
  assert.equal((await act(m,{action:'answer',answer:'wrong'})).ok,false);
  await act(r,{action:'pause'});assert.equal((await request('/api/action',{action:'answer',answer:chapters[0].answer},m)).status,409);await act(r,{action:'pause'});
  for(let i=0;i<chapters.length;i++){
-  const answer=chapters[i].answer;assert.equal((await state(m)).stage,i);
+  const answer=chapters[i].answer;
+  for(const player of [m,a]){
+   const snapshot=await state(player);
+   assert.equal(snapshot.stage,i);
+   assert.equal(snapshot.runId,runId);
+   assert.deepEqual(snapshot.finaleArchive,i===chapters.length-1?expectedArchive:[]);
+  }
   const first=await act(m,{action:'answer',answer});assert.equal(first.ok,true);assert.equal(first.waiting,true);assert.equal((await state(a)).stage,i);
   assert.equal((await request('/api/action',{action:'answer',answer},m)).status,409);
   const second=await act(a,{action:'answer',answer});assert.equal(second.ok,true);assert.equal(second.stage,i+1);
+  assert.equal((await request('/api/action',{action:'answer',stage:i,answer},m)).status,409);
   const snap=await state(r);assert.equal(snap.stage,i+1);assert.equal(snap.drafts.markus,'');assert.equal(snap.screens.markus,null);
  }
  assert.equal((await state(r)).stage,12);
  assert.ok((await state(r)).messages.some(m=>m.text.includes('Weihnachten gerettet')));
- await act(r,{action:'reset'});assert.equal((await state(r)).stage,0);assert.equal((await state(r)).solved.andrea,-1);
- console.log('CASA RELEASE TEST PASSED: 12 chapter images + cover + 2 finale images; missing-file handling; 3 logins; SSE; live drafts and controls; pause; all 12 cooperative unlocks; finale; reset.');
+ await act(r,{action:'reset'});
+ const reset=await state(m);
+ assert.equal(reset.stage,0);
+ assert.equal(reset.solved.andrea,-1);
+ assert.notEqual(reset.runId,runId);
+ assert.deepEqual(reset.finaleArchive,[]);
+ console.log('CASA RELEASE TEST PASSED: 12 chapter images + cover + 2 finale images; missing-file handling; 3 logins; SSE; live drafts and controls; pause; all 12 cooperative unlocks; finale archive; stale answer rejection; reset.');
 }
 main().catch(e=>{console.error('CASA RELEASE TEST FAILED:',e.message,output.slice(-1200));process.exitCode=1}).finally(()=>child.kill());

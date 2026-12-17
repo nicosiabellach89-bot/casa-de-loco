@@ -14,7 +14,8 @@ for(const [name,entry] of Object.entries(entries)){
  fs.writeFileSync(target,entry.base64?Buffer.from(entry.base64,'base64'):entry.text);
 }
 // Overlay tested live-director and illustrated ending upgrade.
-for(const name of ['index.html','server.js','assets/banishment.webp','assets/happyend.webp']){
+const chapterAssets=Array.from({length:12},(_,i)=>'assets/chapter-'+String(i+1).padStart(2,'0')+'.webp');
+for(const name of ['index.html','server.js','assets/banishment.webp','assets/happyend.webp',...chapterAssets]){
  const source=path.resolve(__dirname,'..','upgrade',name);
  const dest=path.resolve(__dirname,'..',name);
  if(!fs.existsSync(source))throw Error('Missing Christmas live upgrade '+name);
