@@ -1,1 +1,12 @@
-{"name":"casa-weihnachten","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"engines":{"node":">=20"}}
+{
+  "name": "casa-weihnachten",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "postinstall": "node release/install.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
