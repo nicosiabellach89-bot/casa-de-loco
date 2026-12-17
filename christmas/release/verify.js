@@ -7,6 +7,11 @@ const port=18764,base='http://127.0.0.1:'+port,code='CASATEST',pin='CASA-test-on
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const chapters=JSON.parse(html.match(/const chapters=(\[.*?\]);/s)[1]);
 assert.equal(chapters.length,12);
+assert.match(html,/id="chapter-art"/);
+assert.match(html,/chapter-art'\)\.src=c\.image/);
+const hashes=chapters.map(c=>require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,c.image))).digest('hex'));
+assert.equal(new Set(hashes).size,12,'Chapter image files must be distinct');
+
 const child=spawn(process.execPath,[path.join(root,'server.js')],{cwd:root,env:{...process.env,PORT:String(port),ROOM_CODE:code,ADMIN_PIN:pin},stdio:['ignore','pipe','pipe']});
 let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
 async function request(url,body,token){
