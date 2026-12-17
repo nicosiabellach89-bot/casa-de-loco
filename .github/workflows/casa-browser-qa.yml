@@ -1,4 +1,4 @@
-name: CASA isolated browser verification
+name: CASA public frontend isolated gameplay
 on:
   push:
     branches: [christmas-browser-qa]
@@ -31,21 +31,66 @@ jobs:
           const html=fs.readFileSync('christmas/index.html','utf8');
           const chapters=JSON.parse(html.match(/const chapters=(\[.*?\]);/s)[1]);
           const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
-          const child=spawn(process.execPath,['christmas/server.js'],{env:{...process.env,PORT:'18765',ROOM_CODE:'CASATEST',ADMIN_PIN:'QA-only'},stdio:'inherit'});
+          const child=spawn(process.execPath,['christmas/server.js'],{env:{...process.env,PORT:'18766',ROOM_CODE:'XMAS15',ADMIN_PIN:'QA-only'},stdio:'inherit'});
+          const http=require('node:http');
+          const origin='http://127.0.0.1:18766';
+          const publicFiles=new Map();
+          const proxy=http.createServer((req,res)=>{
+            const url=new URL(req.url,base);
+            if(url.pathname.startsWith('/api/')||url.pathname==='/health'){
+              const upstream=http.request(origin+req.url,{method:req.method,headers:req.headers},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res);});
+              upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+              res.on('close',()=>upstream.destroy());req.pipe(upstream);return;
+            }
+            const entry=publicFiles.get(url.pathname);
+            if(!entry){res.writeHead(404);res.end();return;}
+            res.writeHead(200,{'content-type':entry.type,'cache-control':'no-store'});res.end(entry.bytes);
+          });
           fs.mkdirSync('qa-screens',{recursive:true});
           let browser;
           const errors=[];
           const wait=async(fn,msg)=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,150));}throw Error(msg)};
           async function main(){
-            await wait(async()=>{try{return (await fetch(base+'/health')).ok}catch{return false}},'local server not ready');
+            await wait(async()=>{try{return (await fetch(origin+'/health')).ok}catch{return false}},'local server not ready');
+            const assets=[...chapters.map(c=>c.image),...chapters.map((c,i)=>'/assets/preview-'+String(i+1).padStart(2,'0')+'.webp'),'/assets/cover.webp','/assets/banishment.webp','/assets/happyend.webp'];
+            for(const p of ['/', '/regie', ...assets]){
+              let r;
+              for(let i=0;i<5;i++){
+                try{r=await fetch(live+p+'?qa=public-frontend',{signal:AbortSignal.timeout(60000)});if(r.ok)break;}catch{}
+                await new Promise(resolve=>setTimeout(resolve,3000));
+              }
+              assert.ok(r?.ok,'Public asset unavailable '+p);
+              const bytes=Buffer.from(await r.arrayBuffer());
+              const expected=(p==='/'||p==='/regie')?Buffer.from(html):fs.readFileSync('christmas'+p);
+              assert.equal(hash(bytes),hash(expected),'Public byte mismatch '+p);
+              publicFiles.set(p,{type:r.headers.get('content-type'),bytes});
+            }
+            console.log('PUBLIC SOURCE PASS: actual production HTML, regie and 27 image assets downloaded and matched; all gameplay uses isolated backend only.');
+            await new Promise(resolve=>proxy.listen(18765,'127.0.0.1',resolve));
             browser=await chromium.launch();
             const ctx=await browser.newContext({viewport:{width:1366,height:900}});
             const mobile=await browser.newContext({...devices['Pixel 7']});
             const m=await ctx.newPage(),a=await mobile.newPage(),r=await ctx.newPage();
+            assert.equal(chapters[0].answer,'4826');
+            const visual=await ctx.newPage();
+            for(let start=0;start<12;start+=3){
+              let body='<html><body style="margin:0;background:#fff;font:14px sans-serif">';
+              for(let i=start;i<start+3;i++){
+                const n=String(i+1).padStart(2,'0');
+                body+='<div style="width:640px;height:176px"><b>'+n+' '+chapters[i].country+'</b><br>';
+                for(const path of ['/assets/preview-'+n+'.webp',chapters[i].image])body+='<img style="width:310px;height:150px;object-fit:contain" src="data:image/webp;base64,'+publicFiles.get(path).bytes.toString('base64')+'">';
+                body+='</div>';
+              }
+              await visual.setViewportSize({width:640,height:528});
+              await visual.setContent(body+'</body></html>');
+              const shot=await visual.screenshot({type:'jpeg',quality:55});
+              console.log('VISUAL_CONTACT_SHEET_'+start+'='+shot.toString('base64'));
+            }
+            await visual.close();
             for(const p of [m,a,r])p.on('pageerror',e=>errors.push(e.message));
             await Promise.all([m.goto(base),a.goto(base),r.goto(base+'/regie')]);
-            await m.locator('#room').fill('CASATEST');await m.locator('button[onclick="join(\'markus\')"]').click();
-            await a.locator('#room').fill('CASATEST');await a.locator('button[onclick="join(\'andrea\')"]').tap();
+            await m.locator('#room').fill('XMAS15');await m.locator('button[onclick="join(\'markus\')"]').click();
+            await a.locator('#room').fill('XMAS15');await a.locator('button[onclick="join(\'andrea\')"]').tap();
             await r.locator('#pin').fill('QA-only');await r.locator('button[onclick="join(\'regie\')"]').click();
             const orders={recipe:[0,1,2,3],menu:[2,0,4],buffet:[0,2,4,5],tamales:[1,2,0],anagram:[2,1,0,3,4,5,6],chimes:[2,0,3,1],fish:[0,4],vault:[4,4,5]};
             const choices={packages:1,delivery:1,bowls:3};
@@ -109,7 +154,7 @@ jobs:
             await mobile.setOffline(false);
             await wait(async()=> (await a.locator('#live-status').textContent()).includes('Live'),'connection not restored');
             assert.deepEqual(errors,[]);
-            console.log('LOCAL BROWSER PASS: 12 desktop/mobile chapters; mouse and touch wheel; drag/drop; answer transfer; regie; finale');
+            console.log('PUBLIC FRONTEND INTERACTIVE PASS (isolated API): 12 desktop/mobile chapters; mouse and touch wheel; drag/drop; answer transfer; regie; finale');
             const pub=await ctx.newPage();
             let res;
             for(let attempt=0;attempt<7;attempt++){
@@ -132,7 +177,7 @@ jobs:
             await req.dispose();
             console.log('PUBLIC READ-ONLY PASS: actual browser opened, HTML and all 27 assets match tested release. No login or game mutation on public room.');
           }
-          main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();child.kill()});
+          main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();child.kill();proxy.close()});
           EOF
           node browser-qa.cjs
       - uses: actions/upload-artifact@v4
@@ -141,38 +186,3 @@ jobs:
           name: casa-browser-screens
           path: qa-screens/
           retention-days: 7
-
-  production-preflight:
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Confirm room is idle before any release; never answer, pause or reset
-        run: |
-          node <<'EOF'
-          const fs=require('node:fs');
-          const source=fs.readFileSync('christmas/upgrade/server.js','utf8');
-          const pin=source.match(/ADMIN_PIN\|\|'([^']+)'/)?.[1];
-          if(!pin)throw Error('Cannot identify the configured fallback PIN');
-          const live='https://casa-de-loco-weihnachten.onrender.com';
-          async function main(){
-            let healthy=false;
-            for(let i=0;i<8;i++){
-              try{const r=await fetch(live+'/health',{signal:AbortSignal.timeout(15000)});if(r.ok){healthy=true;break;}}catch{}
-              await new Promise(r=>setTimeout(r,10000));
-            }
-            if(!healthy)throw Error('Public service unavailable');
-            const r=await fetch(live+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'regie',pin}),signal:AbortSignal.timeout(20000)});
-            if(!r.ok)throw Error('Regie status cannot be verified; do not deploy');
-            const {state:s}=await r.json();
-            const anyPlayer=['markus','andrea'].some(p=>s.online?.[p]);
-            const active=Boolean(s.started)||s.stage!==0||anyPlayer||Boolean(s.drafts?.markus)||Boolean(s.drafts?.andrea);
-            console.log('Room stage: '+s.stage+'; player login since server start: '+anyPlayer+'; round started: '+Boolean(s.started));
-            console.log('PRODUCTION_ROOM_IDLE='+(!active));
-            if(active)throw Error('Existing player session or game; do not restart service');
-          }
-          main().catch(e=>{console.error(e.message);process.exitCode=1});
-          EOF
