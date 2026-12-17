@@ -13,6 +13,14 @@ for(const [name,entry] of Object.entries(entries)){
  fs.mkdirSync(path.dirname(target),{recursive:true});
  fs.writeFileSync(target,entry.base64?Buffer.from(entry.base64,'base64'):entry.text);
 }
+// Overlay tested live-director and illustrated ending upgrade.
+for(const name of ['index.html','server.js','assets/banishment.webp','assets/happyend.webp']){
+ const source=path.resolve(__dirname,'..','upgrade',name);
+ const dest=path.resolve(__dirname,'..',name);
+ if(!fs.existsSync(source))throw Error('Missing Christmas live upgrade '+name);
+ fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(source,dest);
+}
+console.log('CASA LIVE REGIE: two synchronized player views and finale illustrations installed.');
 console.log('CASA CHRISTMAS ULTIMATE: '+Object.keys(entries).length+' Dateien mit hochauflösenden Szenen installiert.');
 
 const sp=path.resolve(__dirname,'..','server.js');
