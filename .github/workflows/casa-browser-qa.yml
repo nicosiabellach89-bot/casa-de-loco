@@ -1,0 +1,125 @@
+name: CASA isolated browser verification
+on:
+  push:
+    branches: [christmas-browser-qa]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+        working-directory: christmas
+      - run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Test release and public assets without touching the live multiplayer room
+        run: |
+          cat > browser-qa.cjs <<'EOF'
+          const {chromium,devices,request}=require('playwright');
+          const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto');
+          const {spawn}=require('node:child_process');
+          const base='http://127.0.0.1:18765',live='https://casa-de-loco-weihnachten.onrender.com';
+          const html=fs.readFileSync('christmas/index.html','utf8');
+          const chapters=JSON.parse(html.match(/const chapters=(\[.*?\]);/s)[1]);
+          const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const child=spawn(process.execPath,['christmas/server.js'],{env:{...process.env,PORT:'18765',ROOM_CODE:'CASATEST',ADMIN_PIN:'QA-only'},stdio:'inherit'});
+          fs.mkdirSync('qa-screens',{recursive:true});
+          let browser;
+          const errors=[];
+          const wait=async(fn,msg)=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,150));}throw Error(msg)};
+          async function main(){
+            await wait(async()=>{try{return (await fetch(base+'/health')).ok}catch{return false}},'local server not ready');
+            browser=await chromium.launch();
+            const ctx=await browser.newContext({viewport:{width:1366,height:900}});
+            const mobile=await browser.newContext({...devices['Pixel 7']});
+            const m=await ctx.newPage(),a=await mobile.newPage(),r=await ctx.newPage();
+            for(const p of [m,a,r])p.on('pageerror',e=>errors.push(e.message));
+            await Promise.all([m.goto(base),a.goto(base),r.goto(base+'/regie')]);
+            await m.locator('#room').fill('CASATEST');await m.locator('button[onclick="join(\'markus\')"]').click();
+            await a.locator('#room').fill('CASATEST');await a.locator('button[onclick="join(\'andrea\')"]').tap();
+            await r.locator('#pin').fill('QA-only');await r.locator('button[onclick="join(\'regie\')"]').click();
+            const orders={recipe:[0,1,2,3],menu:[2,0,4],buffet:[0,2,4,5],tamales:[1,2,0],anagram:[2,1,0,3,4,5,6],chimes:[2,0,3,1],fish:[0,4],vault:[4,4,5]};
+            const choices={packages:1,delivery:1,bowls:3};
+            const cdp=await mobile.newCDPSession(a);
+            for(let i=0;i<chapters.length;i++){
+              const c=chapters[i];
+              for(const p of [m,a]){
+                await wait(async()=>await p.locator('#case-num').textContent()==='AKTE '+(i+1)+' / 12','chapter not rendered '+i);
+                assert.ok(await p.locator('#clue').textContent());
+                await wait(()=>p.locator('#chapter-art').evaluate(el=>el.complete&&el.naturalWidth>0),'image did not decode '+i);
+                assert.ok((await p.locator('#chapter-art').getAttribute('src')).startsWith(c.image));
+              }
+              if(c.type==='cipher'){
+                await a.locator('#cipher-secret').fill('PLQXLW');
+                for(const p of [m,a]){
+                  const d=p.locator('.cipher-disk');await d.scrollIntoViewIfNeeded();
+                  const b=await d.boundingBox();assert.ok(b.width>150);
+                  const x=b.x+b.width/2,y=b.y+b.height/2,rad=b.width*.3,angle=3*2*Math.PI/26;
+                  const x0=x+rad,y0=y,x1=x+rad*Math.cos(angle),y1=y+rad*Math.sin(angle);
+                  if(p===a){
+                    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x0,y:y0}]});
+                    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x1,y:y1}]});
+                    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+                  }else{await p.mouse.move(x0,y0);await p.mouse.down();await p.mouse.move(x1,y1,{steps:10});await p.mouse.up();}
+                  assert.equal(await d.getAttribute('aria-valuenow'),'3');
+                  assert.equal(await p.locator('.tool-result').getAttribute('data-value'),'MINUIT');
+                }
+              }else if(c.type in choices){
+                await m.locator('.object-card').nth(choices[c.type]).click();await a.locator('.object-card').nth(choices[c.type]).tap();
+                assert.equal(await m.locator('.tool-result').getAttribute('data-value'),c.answer);
+                assert.ok(await a.locator('.object-card.chosen').count());
+              }else{
+                const order=orders[c.type];assert.ok(order);
+                for(let j=0;j<order.length;j++){
+                  if(j===0)await m.locator('.tile').nth(order[j]).dragTo(m.locator('.drop-slot').nth(j));
+                  else await m.locator('.tile').nth(order[j]).click();
+                  await a.locator('.tile').nth(order[j]).tap();
+                }
+                for(const p of [m,a])assert.equal(await p.locator('.drop-slot.filled').count(),order.length);
+                const owner=c.type==='recipe'?a:m;
+                assert.equal(await owner.locator('.tool-result').getAttribute('data-value'),c.answer);
+              }
+              await wait(async()=> (await r.locator('#director-mirrors').textContent()).includes('Rätselwerkzeug'),'regie mirror not rendered');
+              if(i===11){await a.locator('#finale-archive summary').tap();assert.equal(await a.locator('#finale-archive li').count(),3);}
+              await m.screenshot({path:'qa-screens/'+(i+1)+'-desktop.png',fullPage:true});
+              await a.screenshot({path:'qa-screens/'+(i+1)+'-mobile.png',fullPage:true});
+              for(const p of [m,a]){
+                const transfer=p.getByRole('button',{name:'↓ Ergebnis ins Lösungsfeld übernehmen',exact:true});
+                if(await transfer.count()&&await transfer.isEnabled()){await transfer.click();assert.equal(await p.locator('#answer').inputValue(),c.answer);}
+                else await p.locator('#answer').fill(c.answer);
+                await p.locator('button[onclick="submitAnswer()"]').click();
+                if(p===m){await wait(async()=> (await m.locator('#feedback').textContent()).includes('Warte'),'first player not waiting');assert.equal(await a.locator('#case-num').textContent(),'AKTE '+(i+1)+' / 12');}
+              }
+            }
+            for(const p of [m,a]){await wait(()=>p.locator('#finale').isVisible(),'finale not shown');for(const image of await p.locator('#finale img').all())await wait(()=>image.evaluate(el=>el.complete&&el.naturalWidth>0),'final image not decoded');}
+            await m.screenshot({path:'qa-screens/finale.png',fullPage:true});
+            assert.deepEqual(errors,[]);
+            console.log('LOCAL BROWSER PASS: 12 desktop/mobile chapters; mouse and touch wheel; drag/drop; answer transfer; regie; finale');
+            const pub=await ctx.newPage();
+            const res=await pub.goto(live,{timeout:90000});assert.equal(res.status(),200);
+            assert.equal(hash(await res.body()),hash(Buffer.from(html)),'public HTML differs from isolated tested build');
+            await pub.locator('#lobby').waitFor();
+            await pub.screenshot({path:'qa-screens/public-lobby.png',fullPage:true});
+            const req=await request.newContext({timeout:30000});
+            for(const asset of [...chapters.map(c=>c.image),'/assets/cover.webp','/assets/banishment.webp','/assets/happyend.webp']){
+              const res=await req.get(live+asset+'?qa=browser-verification');assert.equal(res.status(),200,asset);
+              assert.equal(hash(await res.body()),hash(fs.readFileSync('christmas'+asset)),asset);
+            }
+            await req.dispose();
+            console.log('PUBLIC READ-ONLY PASS: actual browser opened, HTML and all 15 assets match tested release. No login or game mutation on public room.');
+          }
+          main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(browser)await browser.close();child.kill()});
+          EOF
+          node browser-qa.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: casa-browser-screens
+          path: qa-screens/
+          retention-days: 7
