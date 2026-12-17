@@ -142,3 +142,38 @@ jobs:
           name: casa-browser-screens
           path: qa-screens/
           retention-days: 7
+
+  production-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm room is idle before any release; never answer, pause or reset
+        run: |
+          node <<'EOF'
+          const fs=require('node:fs');
+          const source=fs.readFileSync('christmas/upgrade/server.js','utf8');
+          const pin=source.match(/ADMIN_PIN\|\|'([^']+)'/)?.[1];
+          if(!pin)throw Error('Cannot identify the configured fallback PIN');
+          const live='https://casa-de-loco-weihnachten.onrender.com';
+          async function main(){
+            let healthy=false;
+            for(let i=0;i<8;i++){
+              try{const r=await fetch(live+'/health',{signal:AbortSignal.timeout(15000)});if(r.ok){healthy=true;break;}}catch{}
+              await new Promise(r=>setTimeout(r,10000));
+            }
+            if(!healthy)throw Error('Public service unavailable');
+            const r=await fetch(live+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'regie',pin}),signal:AbortSignal.timeout(20000)});
+            if(!r.ok)throw Error('Regie status cannot be verified; do not deploy');
+            const {state:s}=await r.json();
+            const anyPlayer=['markus','andrea'].some(p=>s.online?.[p]);
+            const active=Boolean(s.started)||s.stage!==0||anyPlayer||Boolean(s.drafts?.markus)||Boolean(s.drafts?.andrea);
+            console.log('Room stage: '+s.stage+'; player login since server start: '+anyPlayer+'; round started: '+Boolean(s.started));
+            console.log('PRODUCTION_ROOM_IDLE='+(!active));
+            if(active)throw Error('Existing player session or game; do not restart service');
+          }
+          main().catch(e=>{console.error(e.message);process.exitCode=1});
+          EOF
