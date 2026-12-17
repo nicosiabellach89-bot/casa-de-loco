@@ -11,6 +11,11 @@ assert.match(html,/id="chapter-art"/);
 assert.match(html,/chapter-art'\)\.src=c\.image/);
 const hashes=chapters.map(c=>require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,c.image))).digest('hex'));
 assert.equal(new Set(hashes).size,12,'Chapter image files must be distinct');
+const previews=chapters.map((c,i)=>'/assets/preview-'+String(i+1).padStart(2,'0')+'.webp');
+const previewHashes=previews.map(p=>require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex'));
+assert.equal(new Set(previewHashes).size,12,'Original preview images must be distinct');
+assert.match(html,/id="preview-art"/);
+
 
 const child=spawn(process.execPath,[path.join(root,'server.js')],{cwd:root,env:{...process.env,PORT:String(port),ROOM_CODE:code,ADMIN_PIN:pin},stdio:['ignore','pipe','pipe']});
 let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
@@ -22,7 +27,7 @@ async function ok(url,body,token){const r=await request(url,body,token);assert.e
 async function main(){
  for(let i=0;i<60;i++){try{await ok('/health');break}catch(e){if(i===59)throw e;await new Promise(r=>setTimeout(r,100))}}
  for(const p of ['/','/regie']){const r=await fetch(base+p);assert.equal(r.status,200);assert.match(await r.text(),/CASA DE LOCO/)}
- for(const p of ['/assets/cover.webp',...chapters.map(c=>c.image),'/assets/banishment.webp','/assets/happyend.webp','/assets/scene.jpg','/assets/cover.jpg']){
+ for(const p of ['/assets/cover.webp',...chapters.map(c=>c.image),...previews,'/assets/banishment.webp','/assets/happyend.webp','/assets/scene.jpg','/assets/cover.jpg']){
   const r=await fetch(base+p);assert.equal(r.status,200,p);assert.match(r.headers.get('content-type'),/image\/webp/);const b=Buffer.from(await r.arrayBuffer());assert.equal(b.toString('ascii',0,4),'RIFF',p);assert.equal(b.toString('ascii',8,12),'WEBP',p);assert.ok(b.length>1000,p);
  }
  assert.equal((await fetch(base+'/assets/chapter-99.webp')).status,404);

@@ -13,6 +13,14 @@ for(const [name,entry] of Object.entries(entries)){
  fs.mkdirSync(path.dirname(target),{recursive:true});
  fs.writeFileSync(target,entry.base64?Buffer.from(entry.base64,'base64'):entry.text);
 }
+// Keep the twelve illustrations from the approved original preview as a separate visual layer.
+// Their pixels originate from the checksummed release package; do not overwrite them with the new country art.
+for(let i=1;i<=12;i++){
+ const number=String(i).padStart(2,'0');
+ const from=path.resolve(__dirname,'..','assets','chapter-'+number+'.webp');
+ const to=path.resolve(__dirname,'..','assets','preview-'+number+'.webp');
+ fs.copyFileSync(from,to);
+}
 // Overlay tested live-director and illustrated ending upgrade.
 const chapterAssets=Array.from({length:12},(_,i)=>'assets/chapter-'+String(i+1).padStart(2,'0')+'.webp');
 for(const name of ['index.html','server.js','assets/banishment.webp','assets/happyend.webp',...chapterAssets]){
