@@ -14,3 +14,16 @@ for(const [name,entry] of Object.entries(entries)){
  fs.writeFileSync(target,entry.base64?Buffer.from(entry.base64,'base64'):entry.text);
 }
 console.log('CASA CHRISTMAS ULTIMATE: '+Object.keys(entries).length+' Dateien mit hochauflösenden Szenen installiert.');
+
+const sp=path.resolve(__dirname,'..','server.js');
+let srv=fs.readFileSync(sp,'utf8');
+srv=srv.replace("drafts:{markus:'',andrea:''},started:null","drafts:{markus:'',andrea:''},interactions:{markus:'',andrea:''},started:null");
+srv=srv.replace("drafts:role==='regie'?state.drafts:undefined,","drafts:role==='regie'?state.drafts:undefined,interactions:role==='regie'?state.interactions:undefined,");
+srv=srv.replace("if(d.action==='hint'&&role!=='regie')","if(d.action==='interaction'&&role!=='regie'){state.interactions[role]=String(d.text||'').slice(0,120);record('interaction',{role,text:state.interactions[role]});return send(res,200,{ok:true})}\nif(d.action==='hint'&&role!=='regie')");
+srv=srv.replace("state.drafts={markus:'',andrea:''};","state.drafts={markus:'',andrea:''};state.interactions={markus:'',andrea:''};");
+fs.writeFileSync(sp,srv);
+const hp=path.resolve(__dirname,'..','index.html');let page=fs.readFileSync(hp,'utf8');
+page=page.replace("const hints=document.createElement('p');hints.textContent='💡 Tipps: '+s.hints[r];div.append(h,c,status,draft,hints)","const hints=document.createElement('p');hints.textContent='💡 Tipps: '+s.hints[r];const scene=document.createElement('img');scene.src=chapters[Math.min(s.stage,chapters.length-1)].image;scene.alt='Aktuelle Rätselszene';scene.style.cssText='width:100%;max-height:210px;object-fit:cover;border-radius:12px;margin:8px 0';const activity=document.createElement('p');activity.textContent='🎛️ Letzte Aktion: '+(s.interactions?.[r]||'–');div.append(h,scene,c,status,draft,activity,hints)");
+page=page.replace("const host=$('puzzle-workbench');host.replaceChildren();","const host=$('puzzle-workbench');host.replaceChildren();");
+page=page.replace('</body>',"<script>document.addEventListener('click',function(e){const b=e.target.closest('button');if(b&&b.closest('#puzzle-workbench')){try{if(role!=='regie'&&token)fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({action:'interaction',text:'Werkzeug: '+b.textContent.trim().slice(0,65)})})}catch(e){}}},true);document.addEventListener('input',function(e){if(e.target.type==='range'){try{if(role!=='regie'&&token)fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({action:'interaction',text:'Schieberegler: '+e.target.value})})}catch(e){}}},true);</script></body>");
+fs.writeFileSync(hp,page);console.log('CASA Regie: parallele Spieler-Szenen und Aktionen aktiviert.');
