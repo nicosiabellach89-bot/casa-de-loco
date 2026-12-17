@@ -120,8 +120,7 @@ jobs:
             const publicHash=hash(await res.body());
             const localHash=hash(Buffer.from(html));
             if(publicHash!==localHash){
-              console.log('PUBLIC READ-ONLY: reachable, but still on a different commit than isolated QA candidate. Local browser success remains valid.');
-              return;
+              throw Error('PUBLIC VERSION MISMATCH: isolated browser passed but production HTML does not match; release not verified');
             }
             await pub.locator('#lobby').waitFor();
             await pub.screenshot({path:'qa-screens/public-lobby.png',fullPage:true});
